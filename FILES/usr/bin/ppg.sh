@@ -753,6 +753,10 @@ reload_gw() {
         fake_cidr="7.0.0.0/8"
     fi
 
+    if [ "$keep_nameserver" != "yes" ]; then
+        keep_nameserver="no"
+    fi
+
     if [ -z "$dns_ip" ]; then
         dns_ip="223.5.5.5"
     fi
@@ -845,7 +849,7 @@ reload_gw() {
             sed -i "s/#username: \"username\"/username: \"$socks5_username\"/" /tmp/clash_socks5.yaml
             sed -i "s/#password: \"password\"/password: \"$socks5_password\"/" /tmp/clash_socks5.yaml
         fi
-        ppgw -input /tmp/clash_socks5.yaml -input /tmp/clash_base.yaml -output /tmp/clash.yaml
+        ppgw -input /tmp/clash_socks5.yaml -base /tmp/clash_base.yaml -output /tmp/clash.yaml
     fi
     if [ "$mode" = "yaml" ]; then
         try_conf "$yamlfile" "yaml"
@@ -885,7 +889,11 @@ reload_gw() {
         fi
         if [ -f /tmp/paopao_custom.yaml ]; then
             sed -i "s/{clashmode}/$clashmode/g" /tmp/clash_base.yaml
-            ppgw -input /tmp/paopao_custom.yaml -input /tmp/clash_base.yaml -output /tmp/clash.yaml
+            if [ "$keep_nameserver" = "yes" ]; then
+                ppgw -input /tmp/paopao_custom.yaml -base /tmp/clash_base.yaml -output /tmp/clash.yaml -keepnameserver
+            else
+                ppgw -input /tmp/paopao_custom.yaml -base /tmp/clash_base.yaml -output /tmp/clash.yaml
+            fi
         fi
     fi
 

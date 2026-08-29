@@ -7,6 +7,7 @@ allow-lan: {openport}
 bind-address: '{bind_address}'
 mode: {clashmode}
 external-controller: 0.0.0.0:{clash_web_port}
+unified-delay: true
 #interface-name: tun114
 external-ui: /etc/config/clash/clash-dashboard
 secret: {clash_web_password}

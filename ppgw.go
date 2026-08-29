@@ -63,6 +63,8 @@ var (
 	healthCheckFile       string
 	ipv6Enabled           bool
 	openportAuth          string
+	keepNameserver        bool
+	baseFile              string
 )
 
 var orange = "\033[38;5;208m"
@@ -265,6 +267,8 @@ func main() {
 	flag.StringVar(&exDNS, "ex_dns", "", "Extra DNS servers (comma separated)")
 	flag.StringVar(&healthCheckFile, "healthcheck", "", "Health check config file")
 	flag.StringVar(&openportAuth, "openport_auth", "", "openport auth in user:pass form, used to build local proxy URL")
+	flag.BoolVar(&keepNameserver, "keepnameserver", false, "preserve dns.nameserver from the input yaml during merge instead of the base yaml one")
+	flag.StringVar(&baseFile, "base", "", "base yaml merged last; top-level keys and allowlisted dns fields fall back to it")
 	flag.Parse()
 
 	ipv6Enabled = checkIPv6Support()
@@ -1123,10 +1127,30 @@ func main() {
 		os.Exit(0)
 	}
 	//combine yaml
-	if inputFiles != nil {
+	if inputFiles != nil || baseFile != "" {
+		// -base marks the gateway skeleton yaml; it is merged last so its whole
+		// top-level keys win. Without -base the last input file keeps the legacy
+		// base role. Allowlisted pieces are captured from the user yamls (files
+		// before the base, first occurrence wins) and re-applied afterwards:
+		// - dns.fake-ip-filter: user value always wins
+		// - dns.nameserver: user value wins only when -keepnameserver is set
+		mergeFiles := inputFiles
+		if baseFile != "" {
+			mergeFiles = append(append(inputFlags{}, inputFiles...), baseFile)
+		}
+		userFileCount := len(mergeFiles)
+		if userFileCount > 0 {
+			userFileCount--
+		}
+
 		result := make(map[interface{}]interface{})
 
-		for _, inputFile := range inputFiles {
+		var fakeIPFilter interface{}
+		hasFakeIPFilter := false
+		var nameserver interface{}
+		hasNameserver := false
+
+		for i, inputFile := range mergeFiles {
 			data, err := os.ReadFile(inputFile)
 			if err != nil {
 				fmt.Println("Failed to read file : ", inputFile, err)
@@ -1140,9 +1164,40 @@ func main() {
 				os.Exit(1)
 			}
 
+			if i < userFileCount {
+				if dnsMap, ok := m["dns"].(map[interface{}]interface{}); ok {
+					if !hasFakeIPFilter {
+						if f, ok := dnsMap["fake-ip-filter"]; ok {
+							fakeIPFilter = f
+							hasFakeIPFilter = true
+						}
+					}
+					if !hasNameserver {
+						if ns, ok := dnsMap["nameserver"]; ok {
+							nameserver = ns
+							hasNameserver = true
+						}
+					}
+				}
+			}
+
 			for k, v := range m {
 				result[k] = v
 			}
+		}
+
+		if dnsMap, ok := result["dns"].(map[interface{}]interface{}); ok {
+			if hasFakeIPFilter {
+				dnsMap["fake-ip-filter"] = fakeIPFilter
+			}
+			if keepNameserver && hasNameserver {
+				dnsMap["nameserver"] = nameserver
+			}
+		}
+
+		// Sniffer runs outside the gateway now; force the merged section off.
+		if snifferMap, ok := result["sniffer"].(map[interface{}]interface{}); ok {
+			snifferMap["enable"] = false
 		}
 
 		data, err := yaml.Marshal(result)

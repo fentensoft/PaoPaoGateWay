@@ -58,6 +58,12 @@ dns_ip=10.10.10.8
 # If used with PaoPaoDNS, you can set the 5304 port
 dns_port=5304
 
+# Preserve the dns.nameserver from your custom yaml during the base.yaml merge.
+# With keep_nameserver=no (default) the base.yaml nameserver always wins;
+# with yes, a dns.nameserver defined in your custom yaml overrides it.
+# default: keep_nameserver=no
+keep_nameserver=no
+
 # Clash's web dashboard
 clash_web_port="80"
 clash_web_password="clashpass"

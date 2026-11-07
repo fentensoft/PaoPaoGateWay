@@ -3,6 +3,8 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PpgwFlags {
     pub input: Vec<String>,
+    pub base: String,
+    pub keepnameserver: bool,
     pub output: String,
     pub dnsinput: String,
     pub yamlhash_file: String,
@@ -46,6 +48,8 @@ impl Default for PpgwFlags {
     fn default() -> Self {
         Self {
             input: Vec::new(),
+            base: String::new(),
+            keepnameserver: false,
             output: "output.yaml".to_string(),
             dnsinput: String::new(),
             yamlhash_file: String::new(),
@@ -148,6 +152,8 @@ pub fn parse(argv: &[String]) -> Result<PpgwFlags, GoFlagErr> {
             "timeout" => f.timeout = int_val(key, &value!())?,
 
             "input" => f.input.push(value!()),
+            "base" => f.base = value!(),
+            "keepnameserver" => f.keepnameserver = bool_val(key, &inline)?,
 
             "output" => f.output = value!(),
             "dnsinput" => f.dnsinput = value!(),

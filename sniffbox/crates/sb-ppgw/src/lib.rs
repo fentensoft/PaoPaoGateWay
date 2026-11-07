@@ -207,7 +207,7 @@ pub fn select(f: &PpgwFlags) -> Subcommand {
     if !f.dnslist.is_empty() {
         return Subcommand::Dnslist;
     }
-    if !f.input.is_empty() {
+    if !f.input.is_empty() || !f.base.is_empty() {
         return Subcommand::Input;
     }
     Subcommand::Usage
@@ -604,7 +604,11 @@ fn cmd_healthcheck(f: &PpgwFlags, io: &mut Io) -> i32 {
 }
 
 fn cmd_input(f: &PpgwFlags, io: &mut Io) -> i32 {
-    match yamltx::combine(&f.input) {
+    let mut files = f.input.clone();
+    if !f.base.is_empty() {
+        files.push(f.base.clone());
+    }
+    match yamltx::combine_keep(&files, f.keepnameserver) {
         Ok(yaml) => {
             if let Err(e) = std::fs::write(&f.output, yaml) {
                 let _ = writeln!(io.out, "Failed to write result to file : {} {e}", f.output);
@@ -658,7 +662,11 @@ fn cmd_ppsub(f: &PpgwFlags, io: &mut Io) -> i32 {
         Ok(v) if !v.is_empty() => v,
         _ => f.ex_dns.clone(),
     };
-    match ppsub::process_ppsub(&f.ppsub, &f.output, dns_burn, &ex_dns) {
+    let keep_nameserver = f.keepnameserver
+        || std::env::var("keep_nameserver")
+            .map(|v| v == "yes")
+            .unwrap_or(false);
+    match ppsub::process_ppsub(&f.ppsub, &f.output, dns_burn, &ex_dns, keep_nameserver) {
         Ok(()) => {
             let _ = writeln!(
                 io.out,
@@ -851,7 +859,8 @@ pub fn usage() -> String {
     s.push_str("  -curlURL <u>                       Debug: GET u, body to stdout (Chrome UA)\n");
     s.push_str("  -interval <Nd|Nh|Nm> -sleeptime <n>  Poll interval/count\n");
     s.push_str("  -dnslist <s> -dnsinput <f> -output <f>   dns_burn\n");
-    s.push_str("  -input <f> [-input <f>...] -output <f>   Merge YAML\n");
+    s.push_str("  -input <f> [-input <f>...] [-base <f>] -output <f>   Merge YAML, last file is the base\n");
+    s.push_str("  -keepnameserver                     Merge YAML: keep user dns.nameserver over the base one\n");
     s.push_str(
         "  -ppsub <f> -output <f>             Subscription engine (rule-set prefetch + format detection)\n",
     );
@@ -956,6 +965,11 @@ mod tests {
             select(&pf(&["-input", "a", "-output", "o"])),
             Subcommand::Input
         );
+        assert_eq!(
+            select(&pf(&["-input", "a", "-base", "b", "-output", "o"])),
+            Subcommand::Input
+        );
+        assert_eq!(select(&pf(&["-base", "b"])), Subcommand::Input);
 
         assert_eq!(
             select(&pf(&["-clash-ready", "-timeout", "5"])),
@@ -967,6 +981,59 @@ mod tests {
             Subcommand::ClashReady,
             "extension takes precedence over reload"
         );
+    }
+
+    #[test]
+    fn run_input_merge_with_base_and_keepnameserver() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user.yaml");
+        let base = dir.path().join("base.yaml");
+        let out = dir.path().join("out.yaml");
+        std::fs::write(
+            &user,
+            "dns:\n  nameserver:\n    - 1.2.3.4\n  fake-ip-filter:\n    - '*.lan'\nproxies:\n  - {name: x}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &base,
+            "dns:\n  nameserver:\n    - 223.5.5.5:53#eth0\nsniffer:\n  enable: false\nmode: rule\n",
+        )
+        .unwrap();
+
+        let mut out_buf: Vec<u8> = Vec::new();
+        let mut err_buf: Vec<u8> = Vec::new();
+        let code = run(
+            &[
+                "ppgw".to_string(),
+                "-input".to_string(),
+                user.to_str().unwrap().to_string(),
+                "-base".to_string(),
+                base.to_str().unwrap().to_string(),
+                "-output".to_string(),
+                out.to_str().unwrap().to_string(),
+                "-keepnameserver".to_string(),
+            ],
+            &mut Io {
+                out: &mut out_buf,
+                err: &mut err_buf,
+            },
+        );
+        assert_eq!(code, 0, "run exit code, stderr: {}", String::from_utf8_lossy(&err_buf));
+
+        let merged = std::fs::read_to_string(&out).unwrap();
+        let doc = &yaml_rust2::YamlLoader::load_from_str(&merged).unwrap()[0];
+        assert_eq!(
+            doc["dns"]["nameserver"][0].as_str(),
+            Some("1.2.3.4"),
+            "user nameserver survives -keepnameserver merge"
+        );
+        assert_eq!(
+            doc["dns"]["fake-ip-filter"][0].as_str(),
+            Some("*.lan"),
+            "user fake-ip-filter survives merge"
+        );
+        assert_eq!(doc["sniffer"]["enable"], yaml_rust2::Yaml::Boolean(false));
+        assert_eq!(doc["mode"].as_str(), Some("rule"));
     }
 
     fn serve_once_http(reply: &'static [u8]) -> (u16, std::thread::JoinHandle<()>) {

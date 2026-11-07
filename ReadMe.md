@@ -111,6 +111,11 @@ fall_direct="no"
 dns_burn=yes
 ex_dns="223.5.5.5:53,1.0.0.1:53"
 
+# keep_nameserver=yes: 合并配置时保留自定义yaml里的dns.nameserver，覆盖base.yaml的默认值
+# keep_nameserver=no (默认): 以base.yaml的dns.nameserver为准
+#适用于suburl模式和yaml模式
+keep_nameserver=no
+
 # Network traffic records
 net_rec=no
 max_rec=5000

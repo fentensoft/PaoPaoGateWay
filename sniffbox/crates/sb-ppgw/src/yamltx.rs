@@ -21,13 +21,48 @@ pub enum YamlTxErr {
 }
 
 pub fn combine(files: &[String]) -> Result<String, YamlTxErr> {
+    combine_keep(files, false)
+}
+
+/// Merge the files with the plain top-level last-wins rule, treating the last
+/// file as the gateway base yaml. Allowlisted dns fields found in the earlier
+/// (user) files are re-applied afterwards — fake-ip-filter always, nameserver
+/// only when keep_nameserver is set — and the sniffer section is forced off
+/// since sniffing runs in sb-sniff outside clash.
+pub fn combine_keep(files: &[String], keep_nameserver: bool) -> Result<String, YamlTxErr> {
     let mut result = Hash::new();
-    for f in files {
+    let user_files = files.len().saturating_sub(1);
+    let mut fake_ip_filter: Option<Yaml> = None;
+    let mut nameserver: Option<Yaml> = None;
+    for (i, f) in files.iter().enumerate() {
         let doc = load(&read(f)?, f)?;
         let map = doc.as_hash().ok_or_else(|| YamlTxErr::NotMap(f.clone()))?;
+        if i < user_files
+            && let Some(Yaml::Hash(dns)) = map.get(&Yaml::String("dns".to_string()))
+        {
+            if fake_ip_filter.is_none() {
+                fake_ip_filter = dns
+                    .get(&Yaml::String("fake-ip-filter".to_string()))
+                    .cloned();
+            }
+            if nameserver.is_none() {
+                nameserver = dns.get(&Yaml::String("nameserver".to_string())).cloned();
+            }
+        }
         for (k, v) in map {
             result.insert(k.clone(), v.clone());
         }
+    }
+    if let Some(Yaml::Hash(dns)) = result.get_mut(&Yaml::String("dns".to_string())) {
+        if let Some(v) = fake_ip_filter {
+            dns.insert(Yaml::String("fake-ip-filter".to_string()), v);
+        }
+        if keep_nameserver && let Some(v) = nameserver {
+            dns.insert(Yaml::String("nameserver".to_string()), v);
+        }
+    }
+    if let Some(Yaml::Hash(sniffer)) = result.get_mut(&Yaml::String("sniffer".to_string())) {
+        sniffer.insert(Yaml::String("enable".to_string()), Yaml::Boolean(false));
     }
     emit(&Yaml::Hash(result))
 }
@@ -268,5 +303,106 @@ mod tests {
         );
         assert_eq!(doc["tproxy-port"].as_i64(), Some(1081), "keep keys from b");
         assert!(doc["proxies"].as_vec().is_some(), "keep proxies from a");
+    }
+
+    #[test]
+    fn combine_keep_treats_last_file_as_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user.yaml");
+        let base = dir.path().join("base.yaml");
+        std::fs::write(
+            &user,
+            "dns:\n  nameserver:\n    - 1.2.3.4\n  fake-ip-filter:\n    - '*.lan'\nsniffer:\n  enable: true\n  sniff:\n    QUIC: true\nproxies:\n  - {name: x}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &base,
+            "dns:\n  nameserver:\n    - 223.5.5.5:53#eth0\nsniffer:\n  enable: false\nmode: rule\n",
+        )
+        .unwrap();
+        let files = |dir: &std::path::Path| {
+            vec![
+                dir.join("user.yaml").to_str().unwrap().to_string(),
+                dir.join("base.yaml").to_str().unwrap().to_string(),
+            ]
+        };
+
+        let out = combine_keep(&files(dir.path()), true).unwrap();
+        let doc = &YamlLoader::load_from_str(&out).unwrap()[0];
+        assert_eq!(
+            doc["dns"]["nameserver"][0].as_str(),
+            Some("1.2.3.4"),
+            "user nameserver wins with keep_nameserver"
+        );
+        assert_eq!(
+            doc["dns"]["fake-ip-filter"][0].as_str(),
+            Some("*.lan"),
+            "user fake-ip-filter always wins"
+        );
+        assert_eq!(
+            doc["sniffer"]["enable"],
+            Yaml::Boolean(false),
+            "sniffer forced off"
+        );
+        assert_eq!(
+            doc["mode"].as_str(),
+            Some("rule"),
+            "base still wins non-allowlisted keys"
+        );
+
+        let out = combine_keep(&files(dir.path()), false).unwrap();
+        let doc = &YamlLoader::load_from_str(&out).unwrap()[0];
+        assert_eq!(
+            doc["dns"]["nameserver"][0].as_str(),
+            Some("223.5.5.5:53#eth0"),
+            "base nameserver wins without keep_nameserver"
+        );
+        assert_eq!(
+            doc["dns"]["fake-ip-filter"][0].as_str(),
+            Some("*.lan"),
+            "fake-ip-filter preserved regardless"
+        );
+    }
+
+    #[test]
+    fn combine_keep_forces_sniffer_off_from_user_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("user.yaml");
+        let base = dir.path().join("base.yaml");
+        std::fs::write(
+            &user,
+            "sniffer:\n  enable: true\n  sniff:\n    QUIC: true\n",
+        )
+        .unwrap();
+        std::fs::write(&base, "mode: rule\n").unwrap();
+        let out = combine_keep(
+            &[
+                user.to_str().unwrap().to_string(),
+                base.to_str().unwrap().to_string(),
+            ],
+            false,
+        )
+        .unwrap();
+        let doc = &YamlLoader::load_from_str(&out).unwrap()[0];
+        assert_eq!(doc["sniffer"]["enable"], Yaml::Boolean(false));
+        assert_eq!(
+            doc["sniffer"]["sniff"]["QUIC"].as_bool(),
+            Some(true),
+            "force-off only flips enable, keeps the rest"
+        );
+    }
+
+    #[test]
+    fn combine_keep_single_file_merges_plain() {
+        let dir = tempfile::tempdir().unwrap();
+        let only = dir.path().join("only.yaml");
+        std::fs::write(&only, "dns:\n  nameserver:\n    - 9.9.9.9\n").unwrap();
+        let out = combine_keep(&[only.to_str().unwrap().to_string()], true).unwrap();
+        let doc = &YamlLoader::load_from_str(&out).unwrap()[0];
+        assert_eq!(
+            doc["dns"]["nameserver"][0].as_str(),
+            Some("9.9.9.9"),
+            "single file has no user files, nothing re-applied"
+        );
     }
 }

@@ -797,6 +797,7 @@ get_conf() {
             fi
             export dns_ip="$dns_ip"
             export dns_port="$dns_port"
+            export keep_nameserver="$keep_nameserver"
             ppgw -ppsub "$file_down_tmp" -output "$ppsub_output" >"$PPGWTTY" 2>&1
             if grep -q "proxies:" "$ppsub_output"; then
                 cp "$ppsub_output" "$ppsub_cpy"
@@ -986,7 +987,11 @@ reload_gw() {
         fi
         if [ -f /tmp/paopao_custom.yaml ]; then
             sed -i "s/{clashmode}/$clashmode/g" /tmp/clash_base.yaml
-            ppgw -input /tmp/paopao_custom.yaml -input /tmp/clash_base.yaml -output /tmp/clash.yaml
+            if [ "$keep_nameserver" = "yes" ]; then
+                ppgw -input /tmp/paopao_custom.yaml -base /tmp/clash_base.yaml -output /tmp/clash.yaml -keepnameserver
+            else
+                ppgw -input /tmp/paopao_custom.yaml -base /tmp/clash_base.yaml -output /tmp/clash.yaml
+            fi
         fi
 
         log "Load clash config..." warn

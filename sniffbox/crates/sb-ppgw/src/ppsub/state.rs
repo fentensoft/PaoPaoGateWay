@@ -72,6 +72,8 @@ pub struct RetryState {
     pub dns_burn: bool,
     pub ex_dns: String,
 
+    pub keep_nameserver: bool,
+
     pub clash_socks5: bool,
 
     pub burn: BTreeMap<String, Vec<String>>,
@@ -194,6 +196,7 @@ fn to_json(s: &RetryState) -> String {
         "output_hash": s.output_hash,
         "dns_burn": s.dns_burn,
         "ex_dns": s.ex_dns,
+        "keep_nameserver": s.keep_nameserver,
         "clash_socks5": s.clash_socks5,
         "burn": serde_json::Value::Object(burn),
         "subs": subs,
@@ -218,6 +221,7 @@ fn from_json(text: &str) -> Option<RetryState> {
         output_hash: jstr(&v, "output_hash"),
         dns_burn: jbool(&v, "dns_burn"),
         ex_dns: jstr(&v, "ex_dns"),
+        keep_nameserver: jbool(&v, "keep_nameserver"),
         clash_socks5: jbool(&v, "clash_socks5"),
         burn: v
             .get("burn")
@@ -304,6 +308,7 @@ mod tests {
             output_hash: "abc".into(),
             dns_burn: true,
             ex_dns: "223.5.5.5".into(),
+            keep_nameserver: false,
             clash_socks5: false,
             burn,
             subs: vec![SubState {

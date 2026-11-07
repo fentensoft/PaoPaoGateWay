@@ -38,39 +38,55 @@ pub async fn connect_tcp_direct(
 }
 
 pub fn bind_to_device(fd: std::os::fd::RawFd, dev: &str) -> Result<(), OutboundErr> {
-    let cdev = CString::new(dev).map_err(|_| OutboundErr::Proto("device name has NUL"))?;
+    #[cfg(target_os = "linux")]
+    {
+        let cdev = CString::new(dev).map_err(|_| OutboundErr::Proto("device name has NUL"))?;
 
-    let bytes = cdev.as_bytes_with_nul();
-    let ret = unsafe {
-        libc::setsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_BINDTODEVICE,
-            bytes.as_ptr() as *const libc::c_void,
-            bytes.len() as libc::socklen_t,
-        )
-    };
-    if ret != 0 {
-        return Err(OutboundErr::Io(std::io::Error::last_os_error()));
+        let bytes = cdev.as_bytes_with_nul();
+        let ret = unsafe {
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_BINDTODEVICE,
+                bytes.as_ptr() as *const libc::c_void,
+                bytes.len() as libc::socklen_t,
+            )
+        };
+        if ret != 0 {
+            return Err(OutboundErr::Io(std::io::Error::last_os_error()));
+        }
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (fd, dev);
+        Err(OutboundErr::Proto("bind_to_device is Linux-only"))
+    }
 }
 
 pub fn set_so_mark(fd: std::os::fd::RawFd, mark: u32) -> Result<(), OutboundErr> {
-    let mark = mark as libc::c_int;
-    let ret = unsafe {
-        libc::setsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_MARK,
-            &mark as *const _ as *const libc::c_void,
-            std::mem::size_of_val(&mark) as libc::socklen_t,
-        )
-    };
-    if ret != 0 {
-        return Err(OutboundErr::Io(std::io::Error::last_os_error()));
+    #[cfg(target_os = "linux")]
+    {
+        let mark = mark as libc::c_int;
+        let ret = unsafe {
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_MARK,
+                &mark as *const _ as *const libc::c_void,
+                std::mem::size_of_val(&mark) as libc::socklen_t,
+            )
+        };
+        if ret != 0 {
+            return Err(OutboundErr::Io(std::io::Error::last_os_error()));
+        }
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (fd, mark);
+        Err(OutboundErr::Proto("set_so_mark is Linux-only"))
+    }
 }
 
 pub fn bind_udp_socket(
@@ -127,10 +143,29 @@ mod tests {
         assert_eq!(&back, b"ping");
     }
 
+    // Ignored by default: hosts that transparently proxy outbound traffic —
+    // including this repo's own tproxy gateway — can "connect" to TEST-NET
+    // addresses, so the assert only holds on clean networks. Run manually
+    // with `cargo test -- --ignored`.
+    #[ignore = "needs a network that truly drops 198.51.100.1 (TEST-NET-2)"]
     #[tokio::test]
     async fn direct_connect_times_out_on_blackhole() {
 
         let addr: SocketAddr = "198.51.100.1:9".parse().unwrap();
+        let r = connect_tcp_direct(addr, None, None, Duration::from_millis(300)).await;
+        assert!(r.is_err());
+    }
+
+    #[tokio::test]
+    async fn direct_connect_errs_on_closed_port() {
+        // Hermetic stand-in for the blackhole test: reserve an ephemeral port,
+        // release it, and connect to it — refused on any host, even behind
+        // tproxy/NAT gateways.
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr: SocketAddr = format!("127.0.0.1:{}", s.local_addr().unwrap().port())
+            .parse()
+            .unwrap();
+        drop(s);
         let r = connect_tcp_direct(addr, None, None, Duration::from_millis(300)).await;
         assert!(r.is_err());
     }

@@ -42,6 +42,7 @@ pub const KEYS: &[Key] = &[
     k("fall_direct", "no"),
     k("dns_burn", "yes"),
     k("ex_dns", "223.5.5.5:53,1.0.0.1:53"),
+    k("keep_nameserver", "no"),
     k("net_rec", "no"),
     k("max_rec", "5000"),
     k("net_cleanday", ""),

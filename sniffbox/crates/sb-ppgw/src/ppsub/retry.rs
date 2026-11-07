@@ -192,7 +192,7 @@ fn fill_gaps(
         }
     }
 
-    combine_and_reload(&st.output, io)?;
+    combine_and_reload(&st.output, st.keep_nameserver, io)?;
     note("retry: gap-fill applied, clash reloaded");
     let _ = st.save(&state::state_file());
     Ok(true)
@@ -438,12 +438,19 @@ fn refresh_subinfo(path: &str, st: &RetryState, fresh: &[String]) {
     }
 }
 
-fn combine_and_reload(output: &str, io: &mut crate::Io) -> Result<(), String> {
+fn combine_and_reload(
+    output: &str,
+    keep_nameserver: bool,
+    io: &mut crate::Io,
+) -> Result<(), String> {
     if !std::path::Path::new(CLASH_BASE).exists() {
         return Err(format!("{CLASH_BASE} missing, cannot rebuild {CLASH_YAML}"));
     }
-    let combined = crate::yamltx::combine(&[output.to_string(), CLASH_BASE.to_string()])
-        .map_err(|e| e.to_string())?;
+    let combined = crate::yamltx::combine_keep(
+        &[output.to_string(), CLASH_BASE.to_string()],
+        keep_nameserver,
+    )
+    .map_err(|e| e.to_string())?;
 
     if combined.contains("{clashmode}") || !combined.contains("tproxy-port") {
         return Err("combined config looks unfinished (placeholder left), not writing".to_string());

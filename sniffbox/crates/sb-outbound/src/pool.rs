@@ -14,6 +14,12 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio::sync::Notify;
 
+// Apple's libc names the idle keepalive option TCP_KEEPALIVE; Linux TCP_KEEPIDLE.
+#[cfg(target_vendor = "apple")]
+use libc::TCP_KEEPALIVE as TCP_KEEPIDLE;
+#[cfg(not(target_vendor = "apple"))]
+use libc::TCP_KEEPIDLE;
+
 #[derive(Debug, Clone, Copy)]
 pub struct PoolCfg {
     pub min: usize,
@@ -377,7 +383,7 @@ fn apply_tcp_keepalive(s: &TcpStream, idle_s: i32, intvl_s: i32, cnt: i32) {
         let _ = libc::setsockopt(
             fd,
             libc::IPPROTO_TCP,
-            libc::TCP_KEEPIDLE,
+            TCP_KEEPIDLE,
             &idle_s as *const _ as *const libc::c_void,
             std::mem::size_of_val(&idle_s) as libc::socklen_t,
         );

@@ -137,6 +137,7 @@ pub fn process_ppsub(
     output_file: &str,
     dns_burn: bool,
     ex_dns: &str,
+    keep_nameserver: bool,
 ) -> Result<(), PpsubErr> {
     let content = std::fs::read_to_string(config_file)
         .map_err(|e| PpsubErr::Read(config_file.to_string(), e.to_string()))?;
@@ -224,6 +225,7 @@ pub fn process_ppsub(
         output_file,
         dns_burn,
         ex_dns,
+        keep_nameserver,
         &subs,
         &sub_results,
         &resolution,
@@ -331,11 +333,13 @@ fn reuse_rules(prev: &Yaml) -> (Yaml, Yaml) {
     (rules, providers)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_retry_state(
     config_file: &str,
     output_file: &str,
     dns_burn: bool,
     ex_dns: &str,
+    keep_nameserver: bool,
     subs: &[SubProvider],
     sub_results: &[SubResult],
     res: &proxies::Resolution,
@@ -355,6 +359,7 @@ fn save_retry_state(
         output_hash: state::file_hash(output_file),
         dns_burn,
         ex_dns: ex_dns.to_string(),
+        keep_nameserver,
         clash_socks5: crate::dohdot::clash_socks5_ready(),
         ..Default::default()
     };
